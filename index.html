@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ruby &amp; Chaat Chesterfield — Table &amp; Order Assistant</title>
+<style>
+  :root{
+    --bg:#fff6ec; --card:#ffffff; --pink:#e07a2f; --pink-dark:#b65817;
+    --ink:#3d2a1c; --muted:#8a7364; --bot:#ffffff; --user:#e07a2f;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);
+       height:100dvh;display:flex;justify-content:center}
+  .app{width:100%;max-width:440px;display:flex;flex-direction:column;background:var(--bg);height:100%}
+  header{background:linear-gradient(135deg,#e07a2f,#f0a35c);color:#fff;padding:14px 16px;
+         display:flex;align-items:center;gap:12px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+  .avatar{width:44px;height:44px;border-radius:50%;background:#fff;overflow:hidden;flex-shrink:0}
+  .avatar img{width:100%;height:100%;object-fit:cover;display:block}
+  header h1{font-size:16px;font-weight:600}
+  header p{font-size:12px;opacity:.9}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#4ade80;margin-right:4px}
+  #chat{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px}
+  .msg{max-width:82%;padding:10px 14px;border-radius:18px;font-size:14.5px;line-height:1.45;
+       animation:pop .18s ease-out;white-space:pre-wrap}
+  .bot{background:var(--bot);border:1px solid #f3e0c8;align-self:flex-start;border-bottom-left-radius:6px;
+       box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .user{background:var(--user);color:#fff;align-self:flex-end;border-bottom-right-radius:6px}
+  .msg b{font-weight:600}
+  .typing{align-self:flex-start;background:var(--bot);border:1px solid #f3e0c8;padding:12px 16px;
+          border-radius:18px;border-bottom-left-radius:6px;display:flex;gap:5px}
+  .typing span{width:7px;height:7px;border-radius:50%;background:#d9a878;animation:blink 1.2s infinite}
+  .typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+  @keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+  @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;padding:0 14px 8px}
+  .chip{background:#fff;border:1.5px solid #f2c69c;color:var(--pink-dark);border-radius:999px;
+        padding:7px 14px;font-size:13px;cursor:pointer;transition:.15s}
+  .chip:hover{background:#fdeadb;border-color:var(--pink)}
+  form{display:flex;gap:8px;padding:10px 14px 14px;background:var(--bg)}
+  input{flex:1;border:1.5px solid #f2c69c;border-radius:999px;padding:11px 18px;font-size:14.5px;
+        outline:none;background:#fff;color:var(--ink)}
+  input:focus{border-color:var(--pink)}
+  button.send{width:46px;height:46px;border-radius:50%;border:none;background:var(--pink);color:#fff;
+              font-size:19px;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+  button.send:hover{background:var(--pink-dark)}
+  footer{font-size:10.5px;color:var(--muted);text-align:center;padding:0 0 8px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="avatar"><img src="logo.png" alt="Ruby &amp; Chaat"></div>
+    <div>
+      <h1>Ruby &amp; Chaat</h1>
+      <p><span class="dot" id="openDot"></span><span id="openLine">Checking hours…</span></p>
+    </div>
+  </header>
+  <div id="chat"></div>
+  <div class="chips" id="chips"></div>
+  <form id="form" autocomplete="off">
+    <input id="input" type="text" placeholder="Type a message…" aria-label="Type a message">
+    <button class="send" type="submit" aria-label="Send">➤</button>
+  </form>
+  <footer>The Batch House, The Glass Yard, Sheffield Rd, Chesterfield S41 8JY · 07412 253152 · demo assistant</footer>
+</div>
+<script>
+/* ---------- Real salon data (from the Google listing, checked 5 Dec 2026) ---------- */
+const SALON = {
+  name: "Ruby & Chaat",
+  address: "The Batch House, The Glass Yard, Sheffield Rd, Chesterfield S41 8JY",
+  maps: "https://www.google.com/maps/search/?api=1&query=Ruby+%26+Chaat%2C+The+Batch+House%2C+The+Glass+Yard%2C+Sheffield+Rd%2C+Chesterfield+S41+8JY%2C+UK",
+  phone: "07412 253152",
+  phoneLink: "tel:+447412253152",
+  rating: "4.7★ from 80 Google reviews",
+  hours: [
+    {d:"Monday",    open:"16:00", close:"20:30"},
+    {d:"Tuesday",   open:"11:00", close:"20:30"},
+    {d:"Wednesday", open:"11:00", close:"20:30"},
+    {d:"Thursday",  open:"11:00", close:"20:30"},
+    {d:"Friday",    open:"11:00", close:"21:30"},
+    {d:"Saturday",  open:"11:00", close:"21:30"},
+    {d:"Sunday",    open:"11:00", close:"19:30"},
+  ]
+};
+const SERVICES = [
+  "Chaat & street food", "Curries & karahi", "Biryani", "Naanwiches & meal deals",
+  "Loaded masala fries", "Sides & naan", "Drinks"
+];
+
+/* ---------- state ---------- */
+let booking = null; // {step, service, day, time, name}
+
+/* ---------- time helpers ---------- */
+function toMin(t){const [h,m]=t.split(":").map(Number);return h*60+m;}
+function nowInfo(){
+  const now = new Date();
+  const day = (now.getDay()+6)%7; // 0=Monday
+  const mins = now.getHours()*60+now.getMinutes();
+  const today = SALON.hours[day];
+  const open = mins>=toMin(today.open) && mins<toMin(today.close);
+  return {day, mins, today, open};
+}
+function hoursText(){
+  return SALON.hours.map(h=>`${h.d}: ${h.open}–${h.close}`).join("\n");
+}
+function openLineText(){
+  const n = nowInfo();
+  if (n.open){
+    const left = toMin(n.today.close)-n.mins;
+    const h=Math.floor(left/60), m=left%60;
+    return `Open now — closes ${n.today.close} (${h>0?h+"h ":""}${m}m left)`;
+  }
+  return "Closed right now — see today's hours below";
+}
+
+/* ---------- chat plumbing ---------- */
+const chat=document.getElementById("chat");
+const chips=document.getElementById("chips");
+function addMsg(text, who="bot", html=false){
+  const el=document.createElement("div");
+  el.className="msg "+who;
+  if(html) el.innerHTML=text; else el.textContent=text;
+  chat.appendChild(el);
+  chat.scrollTop=chat.scrollHeight;
+  return el;
+}
+function setChips(list){
+  chips.innerHTML="";
+  (list||[]).forEach(c=>{
+    const b=document.createElement("button");
+    b.className="chip"; b.textContent=c;
+    b.onclick=()=>{ setChips([]); userSend(c); };
+    chips.appendChild(b);
+  });
+}
+let typingTimer=null;
+function botSay(text, chipsList, delay){
+  const t=document.createElement("div");
+  t.className="typing"; t.innerHTML="<span></span><span></span><span></span>";
+  chat.appendChild(t); chat.scrollTop=chat.scrollHeight;
+  typingTimer=setTimeout(()=>{
+    t.remove();
+    addMsg(text,"bot");
+    if(chipsList) setChips(chipsList);
+  }, delay||500);
+}
+function userSend(text){
+  addMsg(text,"user");
+  setTimeout(()=>route(text),350);
+}
+document.getElementById("form").addEventListener("submit",e=>{
+  e.preventDefault();
+  const inp=document.getElementById("input");
+  const v=inp.value.trim(); if(!v) return;
+  inp.value=""; setChips([]);
+  userSend(v);
+});
+
+/* ---------- intents ---------- */
+const has=(s,...words)=>words.some(w=>s.includes(w));
+
+function route(raw){
+  const s=raw.toLowerCase();
+  if(booking){ bookingRoute(raw,s); return; }
+
+  if(has(s,"deliver","just eat","uber eats","deliveroo","takeaway","collection"))
+    return botSay(
+`We're on Just Eat, Uber Eats and Deliveroo — search "Ruby & Chaat" and order for delivery, or ring ${SALON.phone} and collect in person.`,["Book a table","Menu & prices","Opening hours"]);
+
+  if(/\b(book|booking|appointment|available|slot|table|reserve)\b/.test(s))
+    return startBooking(raw);
+
+  if(has(s,"hour","open","close","when are you","what time","sunday","sunday?","today","tomorrow"))
+    return answerHours(s);
+
+  if(has(s,"where","address","location","directions","parking","find you"))
+    return botSay(
+`We're in The Glass Yard on Sheffield Road — ${SALON.address}.
+Open the map: ${SALON.maps}
+There's parking on site and we're a short walk from Chesterfield town centre.`,["Opening hours","Menu & prices","Book a table"]);
+
+  if(has(s,"phone","number","call","ring","contact","email"))
+    return botSay(
+`You can call us on ${SALON.phone} — or just keep chatting here and I'll take a table request any time.`,["Book a table","Opening hours"]);
+
+  if(has(s,"price","cost","how much","charge","£"))
+    return botSay(
+`Prices move about a bit, so the live ones live on our delivery apps — Just Eat, Uber Eats and Deliveroo. Rough guide from the apps: chaats from £6, curries and bowls £13-16, biryanis from £14.95.
+Tell me what you fancy and I'll point you to it, or take a table request for dine-in.`,["Book a table","What's on the menu?"]);
+
+  if(has(s,"service","what do you do","offer","menu","acrylic","gel","manicure","pedicure","nail art","infill","toes"))
+    return botSay(
+`Here's the menu at a glance:
+• Chaats & street food — Samosa Chaat £8.95, Paneer Aloo Tikki Chaat £8.95
+• Curries, karahi & bowls — butter chicken tikka bowl, chicken karahi bowl
+• Biryani — chicken or lamb, from £14.95
+• Naanwiches & meal deals — Chicken Tikka Masala Naanwich Meal £13.95
+• Loaded masala fries, veg samosas, pakoras, naan & rice
+Full menu and live prices are on Just Eat, Uber Eats and Deliveroo. Fancy dine-in? I can take a table request.`,["Book a table","Menu & prices","Opening hours"]);
+
+  if(has(s,"walk","turn up","no booking","just come"))
+    return botSay(
+`Walk-ins are welcome when there's a free table, but weekends get busy — a table request here takes 20 seconds and locks you in.`,["Book a table","Opening hours"]);
+
+  if(/\b(bye|goodbye|good bye|see you|see ya|laters|ta-?ra|cheerio|good ?night|that'?s all|nothing else)\b/.test(s))
+    return closeChat();
+  if(/\b(review|reviews|rating|stars?)\b/.test(s))
+    return botSay(
+`We're rated ${SALON.rating}. Fresh, made-from-scratch Indian street food — that's what the regulars keep coming back for.`,["Book a table","What's on the menu?"]);
+
+  if(/\b(hi|hello|hey|morning|afternoon|evening)\b/.test(s) && s.length<25)
+    return greet();
+
+  if(/\b(thanks?|thank you|cheers|lovely|great|perfect)\b/.test(s))
+    return botSay("Any time! Anything else I can help with?",["Book a table","Opening hours","Menu & prices"]);
+  if(has(s,"start again","restart","start over")){
+    booking=null;
+    return greet();
+  }
+
+  if(has(s,"human","person","real","staff","someone"))
+    return botSay(
+`The team are flat out through service, so replies can be slow — but I never am. I can take a table request right now and the restaurant will confirm it.`,["Book a table"]);
+
+  return botSay(
+`I didn't quite catch that. I can help with opening hours, the menu, prices, delivery, directions, or taking a table request. Say goodbye any time and I'll close things off nicely.`,["Opening hours","Book a table","Menu & prices","Where are you?"]);
+}
+
+function answerHours(s){
+  const n=nowInfo();
+  const today=SALON.hours[n.day];
+  const isToday=has(s,"today");
+  const isSunday=has(s,"sunday");
+  if(isSunday){
+    const sun=SALON.hours[6];
+    return botSay(`Sunday we're ${sun.open}–${sun.close}.`,["Book a table","Menu & prices"]);
+  }
+  if(isToday){
+    if(n.open) return botSay(`Today (${today.d}) we're open ${today.open}–${today.close} — walk in or send a table request.`,["Book a table","Menu & prices"]);
+    const next=SALON.hours[(n.day+1)%7];
+    return botSay(`We're closed now — today we shut at ${today.close}. Next open: ${next.d} ${next.open}–${next.close}.\n\nFull week:\n${hoursText()}`,["Book a table"]);
+  }
+  botSay(`Here's the week:\n${hoursText()}\n\n${openLineText()}`,["Book a table","Menu & prices"]);
+}
+
+function closeChat(){
+  botSay(
+`Thank you for your enquiry — the team can't wait to see you! 👋
+
+Pop in any time or ring ${SALON.phone} if you need us sooner.`,
+  ["Start again","Opening hours","Book a table"]);
+}
+
+/* ---------- booking flow ---------- */
+const DAYS=["today","tomorrow","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+function startBooking(){
+  booking={step:"service"};
+  botSay(
+`Lovely — let's get you a table. How many of you?
+
+1️⃣ Just me
+2️⃣ Two of us
+3️⃣ Three
+4️⃣ Four
+5️⃣ Five or six
+6️⃣ A bigger party`,
+  ["1","2","3","4","5","6"]);
+}
+function bookingRoute(raw,s){
+  if(booking.step==="service"){
+    booking.service = raw.trim();
+    booking.step="day";
+    return botSay(`Nice choice. Which day suits — ${DAYS.slice(0,2).join(" or ")} or a weekday?`,DAYS.slice(0,7));
+  }
+  if(booking.step==="day"){
+    booking.day=raw.trim(); booking.step="time";
+    return botSay(`And roughly what time on ${booking.day}? Lunch or evening?`,["Lunch","Early evening","Later evening"]);
+  }
+  if(booking.step==="time"){
+    booking.time=raw.trim(); booking.step="name";
+    return botSay("Last thing — what name should I put it under?");
+  }
+  if(booking.step==="name"){
+    booking.name=raw.trim();
+    const n=nowInfo();
+    const afterHours=!n.open;
+    const summary=`${booking.service} · ${booking.day} ${booking.time.toLowerCase()} · for ${booking.name}`;
+    booking=null;
+    return botSay(
+`Done! Here's your request:
+${summary}
+
+The restaurant will confirm by phone (${SALON.phone}) — usually within the hour during opening times.${afterHours?" You messaged outside opening hours, so they'll pick it up first thing next service.":""}
+
+Anything else while you're here?`,
+    ["Opening hours","Menu & prices","Where are you?"]);
+  }
+}
+
+/* ---------- boot ---------- */
+function greet(){
+  addMsg(
+`Hi! 👋 I'm the ${SALON.name} assistant.
+I know our menu, hours and prices, and I can take a table request any time — even when the kitchen's shut.
+What can I do for you?`,"bot");
+  setChips(["Opening hours","Book a table","Menu & prices","What's on the menu?","Where are you?"]);
+}
+document.getElementById("openLine").textContent=openLineText();
+greet();
+</script>
+</body>
+</html>
